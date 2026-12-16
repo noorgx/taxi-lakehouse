@@ -5,6 +5,7 @@ Every batch writes one metrics row per rule to quality.expectation_metrics."""
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
+from pyspark import StorageLevel
 from pyspark.sql import DataFrame
 from pyspark.sql import functions as F
 
@@ -25,7 +26,9 @@ class ExpectationFailed(Exception):
 def apply(df: DataFrame, rules: list[Expectation], dataset: str, batch_id: int):
     """Returns (passed, quarantined, metrics rows). Quarantined rows carry `_failed_rules`."""
     flags = [F.coalesce(F.expr(r.condition), F.lit(False)).alias(f"_ok_{i}") for i, r in enumerate(rules)]
-    checked = df.select("*", *flags).cache()
+    # Disk only: a memory-first cache builds whole columnar batches on the heap and ran out of it
+    # on 20M-row batches; the batch is read three times (metrics, merge, quarantine), so keep it.
+    checked = df.select("*", *flags).persist(StorageLevel.DISK_ONLY)
     counts = checked.agg(
         F.count(F.lit(1)).alias("rows"),
         *[F.sum(F.when(F.col(f"_ok_{i}"), 0).otherwise(1)).alias(f"f{i}") for i in range(len(rules))],

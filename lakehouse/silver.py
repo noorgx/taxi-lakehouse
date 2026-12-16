@@ -21,9 +21,9 @@ RULES = [
     ),
     Expectation("distance_0_to_200_miles", "miles > 0 AND miles < 200"),
     Expectation("fare_not_negative", "fare >= 0 AND fare < 2000"),
-    Expectation("known_pickup_zone", "pu_zone BETWEEN 1 AND 263"),
-    Expectation("known_dropoff_zone", "do_zone BETWEEN 1 AND 263"),
-    Expectation("speed_under_90_mph", "miles / (duration_s / 3600.0) < 90", action="warn"),
+    Expectation("valid_pickup_zone", "pu_zone BETWEEN 1 AND 265"),  # 264 unknown, 265 outside NYC: real trips
+    Expectation("valid_dropoff_zone", "do_zone BETWEEN 1 AND 265"),
+    Expectation("speed_under_90_mph", "try_divide(miles, duration_s / 3600.0) < 90", action="warn"),
 ]
 
 SILVER_COLS = [
@@ -173,7 +173,7 @@ def make_batch_writer(source: str):
     return write
 
 
-def run(source: str, max_bytes: str = "3g"):
+def run(source: str, max_bytes: str = "1g"):
     spark = get_spark(f"silver-{source}")
     stream = config.read_stream(spark, "bronze", source, maxBytesPerTrigger=max_bytes)
     q = (

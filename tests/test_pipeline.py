@@ -57,6 +57,7 @@ def test_end_to_end(lake):
     jan.loc[0, "dropoff_datetime"] = jan.loc[0, "pickup_datetime"]  # zero duration -> quarantined
     jan.loc[1, "trip_miles"] = 500.0  # impossible distance -> quarantined
     jan.loc[2, "pickup_datetime"] = datetime(2002, 1, 1)  # stray year -> quarantined (and bad order)
+    jan.loc[0, "trip_time"] = 0  # real files have zero trip times: rules must not divide by zero (ANSI mode)
     jan = pd.concat([jan, jan.iloc[[5]]])  # a duplicate row in the same file
     jan.to_parquet(lake / "landing/fhvhv/fhvhv_tripdata_2025-01.parquet", coerce_timestamps="us")
     feb = fhvhv_rows("2025-02", 6, id_dtype="int64")  # type drift between months
