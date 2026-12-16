@@ -58,10 +58,10 @@ def apply(df: DataFrame, rules: list[Expectation], dataset: str, batch_id: int):
 METRICS_SCHEMA = "dataset string, batch_id long, rule string, action string, rows long, failed long, at timestamp"
 
 
-def write_metrics(spark, metrics):
+def write_metrics(spark, metrics, app_id: str | None = None):
     df = spark.createDataFrame(metrics, METRICS_SCHEMA)
     t = config.table("quality", "expectation_metrics")
-    if config.ON_DATABRICKS:
-        df.write.mode("append").saveAsTable(t)
-    else:
-        df.write.format("delta").mode("append").save(t)
+    w = df.write.format("delta").mode("append")
+    if app_id is not None:  # idempotent append: a replayed micro-batch is skipped by Delta
+        w = w.option("txnAppId", app_id).option("txnVersion", metrics[0][1])
+    w.saveAsTable(t) if config.ON_DATABRICKS else w.save(t)

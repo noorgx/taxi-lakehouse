@@ -90,6 +90,14 @@ def test_end_to_end(lake):
     silver.run("fhvhv")
     assert config.read(spark, "silver", "trips").count() == 13
 
+    # A micro-batch replayed after a crash (same batch id): nothing is written twice.
+    q_before = config.read(spark, "quality", "trips_quarantine").count()
+    m_before = config.read(spark, "quality", "expectation_metrics").count()
+    silver.make_batch_writer("fhvhv")(config.read(spark, "bronze", "fhvhv"), 0)
+    assert config.read(spark, "quality", "trips_quarantine").count() == q_before
+    assert config.read(spark, "quality", "expectation_metrics").count() == m_before
+    assert config.read(spark, "silver", "trips").count() == 13
+
     m = config.read(spark, "quality", "expectation_metrics")
     assert m.where("rule = 'distance_0_to_200_miles' AND failed > 0").count() >= 1
 

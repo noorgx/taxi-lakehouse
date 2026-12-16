@@ -10,9 +10,9 @@ x-spark: &spark
     LAKE: /data/lake
     KAFKA_BOOTSTRAP: redpanda:9092
     MLFLOW_TRACKING_URI: http://mlflow:5000
-    SPARK_DRIVER_MEMORY: ${SPARK_DRIVER_MEMORY:-10g}
-    SPARK_MASTER: ${SPARK_MASTER:-local[12]}
-  mem_limit: 14g
+    SPARK_DRIVER_MEMORY: ${SPARK_DRIVER_MEMORY:-6g}
+    SPARK_MASTER: ${SPARK_MASTER:-local[8]}
+  mem_limit: 9g
 
 services:
   redpanda:

@@ -161,11 +161,13 @@ def make_batch_writer(source: str):
             )
         q = quarantined.withColumn("_quarantined_at", F.current_timestamp())
         _ensure(spark, "quality", "trips_quarantine", q)
-        if config.ON_DATABRICKS:
-            q.write.mode("append").saveAsTable(config.table("quality", "trips_quarantine"))
-        else:
-            q.write.format("delta").mode("append").save(config.table("quality", "trips_quarantine"))
-        expectations.write_metrics(spark, metrics)
+        # Appends are made idempotent per (stream, batch): if the job dies after this point but before
+        # the checkpoint commit, the replayed batch is skipped here (the MERGE above is idempotent anyway).
+        app_id = f"silver_trips_{source}"
+        w = q.write.format("delta").mode("append").option("txnAppId", app_id).option("txnVersion", batch_id)
+        w.saveAsTable(config.table("quality", "trips_quarantine")) if config.ON_DATABRICKS else w.save(
+            config.table("quality", "trips_quarantine"))
+        expectations.write_metrics(spark, metrics, app_id)
         checked.unpersist()
         failed = {m[2]: m[5] for m in metrics}
         print(f"silver {source} batch {batch_id}: {metrics[0][4]:,} rows, failed {failed}", flush=True)
@@ -173,7 +175,7 @@ def make_batch_writer(source: str):
     return write
 
 
-def run(source: str, max_bytes: str = "1g"):
+def run(source: str, max_bytes: str = "512m"):
     spark = get_spark(f"silver-{source}")
     stream = config.read_stream(spark, "bronze", source, maxBytesPerTrigger=max_bytes)
     q = (
