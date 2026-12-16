@@ -1,0 +1,64 @@
+"""Data quality expectations, the same three actions as Lakeflow Declarative Pipelines:
+warn (keep, count), drop (send to quarantine with the rule names), fail (stop the batch).
+Every batch writes one metrics row per rule to quality.expectation_metrics."""
+
+from dataclasses import dataclass
+from datetime import datetime, timezone
+
+from pyspark.sql import DataFrame
+from pyspark.sql import functions as F
+
+from . import config
+
+
+@dataclass(frozen=True)
+class Expectation:
+    name: str
+    condition: str  # SQL boolean; NULL counts as a failure
+    action: str = "drop"  # warn | drop | fail
+
+
+class ExpectationFailed(Exception):
+    pass
+
+
+def apply(df: DataFrame, rules: list[Expectation], dataset: str, batch_id: int):
+    """Returns (passed, quarantined, metrics rows). Quarantined rows carry `_failed_rules`."""
+    flags = [F.coalesce(F.expr(r.condition), F.lit(False)).alias(f"_ok_{i}") for i, r in enumerate(rules)]
+    checked = df.select("*", *flags).cache()
+    counts = checked.agg(
+        F.count(F.lit(1)).alias("rows"),
+        *[F.sum(F.when(F.col(f"_ok_{i}"), 0).otherwise(1)).alias(f"f{i}") for i in range(len(rules))],
+    ).first()
+    total = counts["rows"]
+    now = datetime.now(timezone.utc)
+    metrics = [
+        (dataset, batch_id, r.name, r.action, total, int(counts[f"f{i}"] or 0), now) for i, r in enumerate(rules)
+    ]
+    for i, r in enumerate(rules):
+        if r.action == "fail" and (counts[f"f{i}"] or 0) > 0:
+            checked.unpersist()
+            raise ExpectationFailed(f"{dataset}: {counts[f'f{i}']} rows violate {r.name}")
+    drop_ix = [i for i, r in enumerate(rules) if r.action == "drop"]
+    all_ok = F.lit(True)
+    for i in drop_ix:
+        all_ok = all_ok & F.col(f"_ok_{i}")
+    failed_names = F.array_compact(
+        F.array(*[F.when(~F.col(f"_ok_{i}"), F.lit(rules[i].name)) for i in drop_ix])
+    ) if drop_ix else F.array().cast("array<string>")
+    flag_cols = [f"_ok_{i}" for i in range(len(rules))]
+    passed = checked.where(all_ok).drop(*flag_cols)
+    quarantined = checked.where(~all_ok).withColumn("_failed_rules", failed_names).drop(*flag_cols)
+    return passed, quarantined, metrics, checked
+
+
+METRICS_SCHEMA = "dataset string, batch_id long, rule string, action string, rows long, failed long, at timestamp"
+
+
+def write_metrics(spark, metrics):
+    df = spark.createDataFrame(metrics, METRICS_SCHEMA)
+    t = config.table("quality", "expectation_metrics")
+    if config.ON_DATABRICKS:
+        df.write.mode("append").saveAsTable(t)
+    else:
+        df.write.format("delta").mode("append").save(t)
