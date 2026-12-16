@@ -21,6 +21,9 @@ def spark(app: str = "lakehouse") -> SparkSession:
         .config("spark.databricks.delta.optimizeWrite.enabled", "true")
         .config("spark.sql.warehouse.dir", os.environ.get("WAREHOUSE", "/data/warehouse"))
         .config("spark.ui.showConsoleProgress", "false")
+        # Scratch (shuffle, disk cache) on the data volume, not the container's disk: inside Docker
+        # Desktop that disk is a VHDX that grows and never shrinks on its own.
+        .config("spark.local.dir", os.environ.get("SPARK_LOCAL_DIRS", "/tmp"))
     )
     s = configure_spark_with_delta_pip(builder, extra_packages=[KAFKA_PKG]).getOrCreate()
     s.sparkContext.setLogLevel("WARN")
