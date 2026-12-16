@@ -3,7 +3,7 @@ warn (keep, count), drop (send to quarantine with the rule names), fail (stop th
 Every batch writes one metrics row per rule to quality.expectation_metrics."""
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from pyspark.sql import DataFrame
 from pyspark.sql import functions as F
@@ -31,10 +31,8 @@ def apply(df: DataFrame, rules: list[Expectation], dataset: str, batch_id: int):
         *[F.sum(F.when(F.col(f"_ok_{i}"), 0).otherwise(1)).alias(f"f{i}") for i in range(len(rules))],
     ).first()
     total = counts["rows"]
-    now = datetime.now(timezone.utc)
-    metrics = [
-        (dataset, batch_id, r.name, r.action, total, int(counts[f"f{i}"] or 0), now) for i, r in enumerate(rules)
-    ]
+    now = datetime.now(UTC)
+    metrics = [(dataset, batch_id, r.name, r.action, total, int(counts[f"f{i}"] or 0), now) for i, r in enumerate(rules)]
     for i, r in enumerate(rules):
         if r.action == "fail" and (counts[f"f{i}"] or 0) > 0:
             checked.unpersist()
@@ -43,9 +41,11 @@ def apply(df: DataFrame, rules: list[Expectation], dataset: str, batch_id: int):
     all_ok = F.lit(True)
     for i in drop_ix:
         all_ok = all_ok & F.col(f"_ok_{i}")
-    failed_names = F.array_compact(
-        F.array(*[F.when(~F.col(f"_ok_{i}"), F.lit(rules[i].name)) for i in drop_ix])
-    ) if drop_ix else F.array().cast("array<string>")
+    failed_names = (
+        F.array_compact(F.array(*[F.when(~F.col(f"_ok_{i}"), F.lit(rules[i].name)) for i in drop_ix]))
+        if drop_ix
+        else F.array().cast("array<string>")
+    )
     flag_cols = [f"_ok_{i}" for i in range(len(rules))]
     passed = checked.where(all_ok).drop(*flag_cols)
     quarantined = checked.where(~all_ok).withColumn("_failed_rules", failed_names).drop(*flag_cols)

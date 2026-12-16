@@ -9,8 +9,14 @@ from deltalake import DeltaTable
 
 LAKE = os.environ.get("LAKE", "/data/lake")
 # Fixed color per service (Okabe-Ito, colorblind-safe); color follows the entity, never its rank.
-SERVICE_COLORS = {"uber": "#0072B2", "lyft": "#E69F00", "yellow": "#009E73", "via": "#CC79A7", "juno": "#56B4E9",
-                  "other_app": "#999999"}
+SERVICE_COLORS = {
+    "uber": "#0072B2",
+    "lyft": "#E69F00",
+    "yellow": "#009E73",
+    "via": "#CC79A7",
+    "juno": "#56B4E9",
+    "other_app": "#999999",
+}
 
 st.set_page_config(page_title="NYC trips lakehouse", layout="wide")
 
@@ -24,11 +30,18 @@ def load(path, columns=None):
 
 
 def style(fig, y_title):
-    fig.update_layout(margin=dict(l=10, r=10, t=30, b=10), legend_title_text="", yaxis_title=y_title,
-                      xaxis_title="", plot_bgcolor="white", hovermode="x unified", height=360)
+    fig.update_layout(
+        margin={"l": 10, "r": 10, "t": 30, "b": 10},
+        legend_title_text="",
+        yaxis_title=y_title,
+        xaxis_title="",
+        plot_bgcolor="white",
+        hovermode="x unified",
+        height=360,
+    )
     fig.update_xaxes(showgrid=False)
     fig.update_yaxes(gridcolor="#EEEEEE")
-    fig.update_traces(line_width=2, selector=dict(type="scatter"))
+    fig.update_traces(line_width=2, selector={"type": "scatter"})
     return fig
 
 
@@ -49,13 +62,35 @@ with overview:
         apps = kpis[kpis.service.isin(["uber", "lyft"])]
         c[3].metric("Median app wait", f"{apps['median_wait_s'].median() / 60:.1f} min")
         weekly = kpis.set_index("pickup_date").groupby("service")["trips"].resample("W").sum().reset_index()
-        st.plotly_chart(style(px.line(weekly, x="pickup_date", y="trips", color="service",
-                                      color_discrete_map=SERVICE_COLORS, title="Trips per week by service"),
-                              "trips per week"), width="stretch")
+        st.plotly_chart(
+            style(
+                px.line(
+                    weekly,
+                    x="pickup_date",
+                    y="trips",
+                    color="service",
+                    color_discrete_map=SERVICE_COLORS,
+                    title="Trips per week by service",
+                ),
+                "trips per week",
+            ),
+            width="stretch",
+        )
         share = apps.groupby("service")["driver_pay_share"].mean().reset_index()
-        st.plotly_chart(style(px.bar(share, x="service", y="driver_pay_share", color="service",
-                                     color_discrete_map=SERVICE_COLORS, title="Share of base fare paid to drivers"),
-                              "driver pay / fare"), width="stretch")
+        st.plotly_chart(
+            style(
+                px.bar(
+                    share,
+                    x="service",
+                    y="driver_pay_share",
+                    color="service",
+                    color_discrete_map=SERVICE_COLORS,
+                    title="Share of base fare paid to drivers",
+                ),
+                "driver pay / fare",
+            ),
+            width="stretch",
+        )
 
 with forecast:
     f = load("gold/demand_forecast")
@@ -68,13 +103,21 @@ with forecast:
         d = f[f.zone == z].sort_values("ts")
         tail = d[d.ts >= d.ts.max() - pd.Timedelta(days=21)]
         long = tail.melt(id_vars=["ts"], value_vars=["trips", "forecast", "seasonal_naive"], var_name="series").dropna()
-        long["series"] = long["series"].map({"trips": "actual", "forecast": "model", "seasonal_naive": "same hour last week"})
-        fig = px.line(long, x="ts", y="value", color="series", title="Hourly pickups: last 2 backtest weeks and next 7 days",
-                      color_discrete_map={"actual": "#222222", "model": "#0072B2", "same hour last week": "#BBBBBB"})
+        long["series"] = long["series"].map(
+            {"trips": "actual", "forecast": "model", "seasonal_naive": "same hour last week"}
+        )
+        fig = px.line(
+            long,
+            x="ts",
+            y="value",
+            color="series",
+            title="Hourly pickups: last 2 backtest weeks and next 7 days",
+            color_discrete_map={"actual": "#222222", "model": "#0072B2", "same hour last week": "#BBBBBB"},
+        )
         fig.add_vline(x=d[d.kind == "forecast"].ts.min(), line_dash="dot", line_color="#888888")
         st.plotly_chart(style(fig, "pickups per hour"), width="stretch")
         bt = f[f.kind == "backtest"]
-        wape = lambda y, p: (abs(y - p)).sum() / y.sum()  # noqa: E731
+        wape = lambda y, p: (abs(y - p)).sum() / y.sum()
         c = st.columns(3)
         c[0].metric("WAPE, model (28-day backtest, 50 zones)", f"{wape(bt.trips, bt.forecast):.1%}")
         c[1].metric("WAPE, same hour last week", f"{wape(bt.trips, bt.seasonal_naive):.1%}")
@@ -89,8 +132,14 @@ with live:
         names = load("gold/zone_hour_demand", ["pu_zone", "zone_name"]).drop_duplicates().set_index("pu_zone")["zone_name"]
         latest = lz[lz.window_start == lz.window_start.max()].nlargest(12, "trips")
         latest["zone"] = latest.pu_zone.map(names).fillna(latest.pu_zone.astype(str))
-        fig = px.bar(latest.sort_values("trips"), x="trips", y="zone", orientation="h",
-                     title=f"Busiest zones, window from {latest.window_start.max():%H:%M}", color_discrete_sequence=["#0072B2"])
+        fig = px.bar(
+            latest.sort_values("trips"),
+            x="trips",
+            y="zone",
+            orientation="h",
+            title=f"Busiest zones, window from {latest.window_start.max():%H:%M}",
+            color_discrete_sequence=["#0072B2"],
+        )
         st.plotly_chart(style(fig, ""), width="stretch")
         if not lag.empty:
             c = st.columns(3)
@@ -106,7 +155,14 @@ with quality:
         agg = m.groupby(["rule", "action"]).agg(rows=("rows", "sum"), failed=("failed", "sum")).reset_index()
         agg["failed_rate"] = agg.failed / agg.rows.groupby(agg.rule).transform("max")
         agg = agg.sort_values("failed", ascending=False)
-        fig = px.bar(agg, x="failed", y="rule", orientation="h", title="Rows failing each expectation (all batches)",
-                     color="action", color_discrete_map={"drop": "#D55E00", "warn": "#E69F00"})
+        fig = px.bar(
+            agg,
+            x="failed",
+            y="rule",
+            orientation="h",
+            title="Rows failing each expectation (all batches)",
+            color="action",
+            color_discrete_map={"drop": "#D55E00", "warn": "#E69F00"},
+        )
         st.plotly_chart(style(fig, ""), width="stretch")
         st.dataframe(agg.assign(failed_rate=agg.failed_rate.map("{:.3%}".format)), hide_index=True, width="stretch")

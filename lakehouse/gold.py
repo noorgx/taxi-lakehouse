@@ -16,9 +16,16 @@ from .session import get_spark
 
 def zones(spark):
     path = f"{config.LANDING}/reference/taxi_zone_lookup.csv"
-    return (spark.read.option("header", True).csv(path)
-            .select(F.col("LocationID").cast("int").alias("zone"), F.col("Borough").alias("borough"),
-                    F.col("Zone").alias("zone_name"), F.col("service_zone")))
+    return (
+        spark.read.option("header", True)
+        .csv(path)
+        .select(
+            F.col("LocationID").cast("int").alias("zone"),
+            F.col("Borough").alias("borough"),
+            F.col("Zone").alias("zone_name"),
+            F.col("service_zone"),
+        )
+    )
 
 
 def _write(df, name: str, where: str | None):
@@ -42,25 +49,37 @@ def build(months: list[str] | None = None):
         where = cond
     z = zones(spark)
 
-    demand = (trips.groupBy("pickup_date", "pickup_hour", "pu_zone", "service")
-              .agg(F.count(F.lit(1)).alias("trips"), F.round(F.sum("total"), 2).alias("revenue"),
-                   F.round(F.avg("fare"), 2).alias("avg_fare"), F.round(F.avg("miles"), 2).alias("avg_miles"),
-                   F.round(F.sum("tips") / F.nullif(F.sum("fare"), F.lit(0)), 4).alias("tip_rate"))
-              .join(z.select(F.col("zone").alias("pu_zone"), "borough", "zone_name"), "pu_zone", "left"))
+    demand = (
+        trips.groupBy("pickup_date", "pickup_hour", "pu_zone", "service")
+        .agg(
+            F.count(F.lit(1)).alias("trips"),
+            F.round(F.sum("total"), 2).alias("revenue"),
+            F.round(F.avg("fare"), 2).alias("avg_fare"),
+            F.round(F.avg("miles"), 2).alias("avg_miles"),
+            F.round(F.sum("tips") / F.nullif(F.sum("fare"), F.lit(0)), 4).alias("tip_rate"),
+        )
+        .join(z.select(F.col("zone").alias("pu_zone"), "borough", "zone_name"), "pu_zone", "left")
+    )
     _write(demand, "zone_hour_demand", where)
 
-    kpis = (trips.groupBy("pickup_date", "service")
-            .agg(F.count(F.lit(1)).alias("trips"), F.round(F.sum("total"), 2).alias("revenue"),
-                 F.round(F.avg("fare"), 2).alias("avg_fare"),
-                 F.round(F.percentile_approx(F.unix_timestamp("pickup_ts") - F.unix_timestamp("request_ts"), 0.5), 0)
-                 .alias("median_wait_s"),
-                 F.round(F.sum("driver_pay") / F.nullif(F.sum("fare"), F.lit(0)), 4).alias("driver_pay_share"),
-                 F.round(F.avg(F.col("shared").cast("int")), 4).alias("shared_rate")))
+    kpis = trips.groupBy("pickup_date", "service").agg(
+        F.count(F.lit(1)).alias("trips"),
+        F.round(F.sum("total"), 2).alias("revenue"),
+        F.round(F.avg("fare"), 2).alias("avg_fare"),
+        F.round(F.percentile_approx(F.unix_timestamp("pickup_ts") - F.unix_timestamp("request_ts"), 0.5), 0).alias(
+            "median_wait_s"
+        ),
+        F.round(F.sum("driver_pay") / F.nullif(F.sum("fare"), F.lit(0)), 4).alias("driver_pay_share"),
+        F.round(F.avg(F.col("shared").cast("int")), 4).alias("shared_rate"),
+    )
     _write(kpis, "daily_service_kpis", where)
 
-    flows = (trips.join(z.select(F.col("zone").alias("pu_zone"), F.col("borough").alias("from_borough")), "pu_zone")
-             .join(z.select(F.col("zone").alias("do_zone"), F.col("borough").alias("to_borough")), "do_zone")
-             .groupBy("pickup_date", "from_borough", "to_borough").agg(F.count(F.lit(1)).alias("trips")))
+    flows = (
+        trips.join(z.select(F.col("zone").alias("pu_zone"), F.col("borough").alias("from_borough")), "pu_zone")
+        .join(z.select(F.col("zone").alias("do_zone"), F.col("borough").alias("to_borough")), "do_zone")
+        .groupBy("pickup_date", "from_borough", "to_borough")
+        .agg(F.count(F.lit(1)).alias("trips"))
+    )
     _write(flows, "borough_flows", where)
     print("gold built" + (f" for {months}" if months else ""), flush=True)
 

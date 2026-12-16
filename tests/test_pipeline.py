@@ -8,20 +8,34 @@ import pytest
 
 def fhvhv_rows(month: str, n: int, id_dtype="int32"):
     base = datetime.fromisoformat(f"{month}-10 08:00:00")
-    df = pd.DataFrame({
-        "hvfhs_license_num": ["HV0003", "HV0005"] * (n // 2),
-        "dispatching_base_num": "B03404", "originating_base_num": "B03404",
-        "request_datetime": [base + pd.Timedelta(minutes=int(i)) for i in range(n)],
-        "on_scene_datetime": [base + pd.Timedelta(minutes=int(i), seconds=60) for i in range(n)],
-        "pickup_datetime": [base + pd.Timedelta(minutes=int(i), seconds=180) for i in range(n)],
-        "dropoff_datetime": [base + pd.Timedelta(minutes=int(i) + 20) for i in range(n)],
-        "PULocationID": pd.array([132, 161] * (n // 2), dtype=id_dtype),
-        "DOLocationID": pd.array([230] * n, dtype=id_dtype),
-        "trip_miles": 5.0, "trip_time": 1020, "base_passenger_fare": 25.0, "tolls": 0.0, "bcf": 0.7,
-        "sales_tax": 2.2, "congestion_surcharge": 2.75, "airport_fee": 0.0, "tips": 3.0, "driver_pay": 18.0,
-        "shared_request_flag": "N", "shared_match_flag": "N", "access_a_ride_flag": "N",
-        "wav_request_flag": "N", "wav_match_flag": "N",
-    })
+    df = pd.DataFrame(
+        {
+            "hvfhs_license_num": ["HV0003", "HV0005"] * (n // 2),
+            "dispatching_base_num": "B03404",
+            "originating_base_num": "B03404",
+            "request_datetime": [base + pd.Timedelta(minutes=int(i)) for i in range(n)],
+            "on_scene_datetime": [base + pd.Timedelta(minutes=int(i), seconds=60) for i in range(n)],
+            "pickup_datetime": [base + pd.Timedelta(minutes=int(i), seconds=180) for i in range(n)],
+            "dropoff_datetime": [base + pd.Timedelta(minutes=int(i) + 20) for i in range(n)],
+            "PULocationID": pd.array([132, 161] * (n // 2), dtype=id_dtype),
+            "DOLocationID": pd.array([230] * n, dtype=id_dtype),
+            "trip_miles": 5.0,
+            "trip_time": 1020,
+            "base_passenger_fare": 25.0,
+            "tolls": 0.0,
+            "bcf": 0.7,
+            "sales_tax": 2.2,
+            "congestion_surcharge": 2.75,
+            "airport_fee": 0.0,
+            "tips": 3.0,
+            "driver_pay": 18.0,
+            "shared_request_flag": "N",
+            "shared_match_flag": "N",
+            "access_a_ride_flag": "N",
+            "wav_request_flag": "N",
+            "wav_match_flag": "N",
+        }
+    )
     return df
 
 
@@ -30,9 +44,14 @@ def test_end_to_end(lake):
     from lakehouse.session import get_spark
 
     spark = get_spark("test")
-    pd.DataFrame({"LocationID": [132, 161, 230], "Borough": ["Queens", "Manhattan", "Manhattan"],
-                  "Zone": ["JFK Airport", "Midtown Center", "Times Sq"], "service_zone": ["Airports", "Yellow Zone", "Yellow Zone"]}) \
-        .to_csv(lake / "landing/reference/taxi_zone_lookup.csv", index=False)
+    pd.DataFrame(
+        {
+            "LocationID": [132, 161, 230],
+            "Borough": ["Queens", "Manhattan", "Manhattan"],
+            "Zone": ["JFK Airport", "Midtown Center", "Times Sq"],
+            "service_zone": ["Airports", "Yellow Zone", "Yellow Zone"],
+        }
+    ).to_csv(lake / "landing/reference/taxi_zone_lookup.csv", index=False)
 
     jan = fhvhv_rows("2025-01", 10)
     jan.loc[0, "dropoff_datetime"] = jan.loc[0, "pickup_datetime"]  # zero duration -> quarantined
@@ -42,7 +61,9 @@ def test_end_to_end(lake):
     jan.to_parquet(lake / "landing/fhvhv/fhvhv_tripdata_2025-01.parquet", coerce_timestamps="us")
     feb = fhvhv_rows("2025-02", 6, id_dtype="int64")  # type drift between months
     feb["brand_new_column"] = "x"  # unknown column -> _rescued_data
-    feb.to_parquet(lake / "landing/fhvhv/fhvhv_tripdata_2025-02.parquet", coerce_timestamps="us")  # TLC files use microseconds
+    feb.to_parquet(
+        lake / "landing/fhvhv/fhvhv_tripdata_2025-02.parquet", coerce_timestamps="us"
+    )  # TLC files use microseconds
 
     s1 = bronze.ingest("fhvhv")
     s2 = bronze.ingest("fhvhv")

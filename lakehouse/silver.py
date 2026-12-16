@@ -16,7 +16,9 @@ from .session import get_spark
 RULES = [
     Expectation("pickup_before_dropoff", "dropoff_ts > pickup_ts"),
     Expectation("duration_under_6h", "duration_s BETWEEN 30 AND 21600"),
-    Expectation("pickup_in_file_month", "pickup_ts >= file_month - INTERVAL 1 DAY AND pickup_ts < file_month + INTERVAL 32 DAYS"),
+    Expectation(
+        "pickup_in_file_month", "pickup_ts >= file_month - INTERVAL 1 DAY AND pickup_ts < file_month + INTERVAL 32 DAYS"
+    ),
     Expectation("distance_0_to_200_miles", "miles > 0 AND miles < 200"),
     Expectation("fare_not_negative", "fare >= 0 AND fare < 2000"),
     Expectation("known_pickup_zone", "pu_zone BETWEEN 1 AND 263"),
@@ -24,9 +26,27 @@ RULES = [
     Expectation("speed_under_90_mph", "miles / (duration_s / 3600.0) < 90", action="warn"),
 ]
 
-SILVER_COLS = ["trip_id", "service", "pickup_ts", "dropoff_ts", "request_ts", "pu_zone", "do_zone", "miles",
-               "duration_s", "fare", "tips", "tolls", "total", "driver_pay", "shared", "pickup_date",
-               "pickup_hour", "_source_file", "file_month"]
+SILVER_COLS = [
+    "trip_id",
+    "service",
+    "pickup_ts",
+    "dropoff_ts",
+    "request_ts",
+    "pu_zone",
+    "do_zone",
+    "miles",
+    "duration_s",
+    "fare",
+    "tips",
+    "tolls",
+    "total",
+    "driver_pay",
+    "shared",
+    "pickup_date",
+    "pickup_hour",
+    "_source_file",
+    "file_month",
+]
 
 
 def _file_month(col):
@@ -34,42 +54,74 @@ def _file_month(col):
 
 
 def from_fhvhv(df: DataFrame) -> DataFrame:
-    service = F.coalesce(F.element_at(F.create_map(*[x for k, v in config.SERVICES.items() for x in (F.lit(k), F.lit(v))]),
-                                      F.col("hvfhs_license_num")), F.lit("other_app"))
+    service = F.coalesce(
+        F.element_at(
+            F.create_map(*[x for k, v in config.SERVICES.items() for x in (F.lit(k), F.lit(v))]), F.col("hvfhs_license_num")
+        ),
+        F.lit("other_app"),
+    )
     fare = F.col("base_passenger_fare")
-    total = sum(F.coalesce(F.col(c), F.lit(0.0)) for c in
-                ["base_passenger_fare", "tolls", "bcf", "sales_tax", "congestion_surcharge", "airport_fee", "tips",
-                 "cbd_congestion_fee"])
+    total = sum(
+        F.coalesce(F.col(c), F.lit(0.0))
+        for c in [
+            "base_passenger_fare",
+            "tolls",
+            "bcf",
+            "sales_tax",
+            "congestion_surcharge",
+            "airport_fee",
+            "tips",
+            "cbd_congestion_fee",
+        ]
+    )
     return df.select(
-        service.alias("service"), F.col("pickup_datetime").alias("pickup_ts"),
-        F.col("dropoff_datetime").alias("dropoff_ts"), F.col("request_datetime").alias("request_ts"),
-        F.col("PULocationID").alias("pu_zone"), F.col("DOLocationID").alias("do_zone"),
-        F.col("trip_miles").alias("miles"), F.col("trip_time").alias("duration_s"), fare.alias("fare"),
-        F.col("tips"), F.col("tolls"), total.alias("total"), F.col("driver_pay"),
-        (F.col("shared_match_flag") == "Y").alias("shared"), F.col("_source_file"),
+        service.alias("service"),
+        F.col("pickup_datetime").alias("pickup_ts"),
+        F.col("dropoff_datetime").alias("dropoff_ts"),
+        F.col("request_datetime").alias("request_ts"),
+        F.col("PULocationID").alias("pu_zone"),
+        F.col("DOLocationID").alias("do_zone"),
+        F.col("trip_miles").alias("miles"),
+        F.col("trip_time").alias("duration_s"),
+        fare.alias("fare"),
+        F.col("tips"),
+        F.col("tolls"),
+        total.alias("total"),
+        F.col("driver_pay"),
+        (F.col("shared_match_flag") == "Y").alias("shared"),
+        F.col("_source_file"),
     )
 
 
 def from_yellow(df: DataFrame) -> DataFrame:
     return df.select(
-        F.lit("yellow").alias("service"), F.col("tpep_pickup_datetime").alias("pickup_ts"),
-        F.col("tpep_dropoff_datetime").alias("dropoff_ts"), F.lit(None).cast("timestamp_ntz").alias("request_ts"),
-        F.col("PULocationID").alias("pu_zone"), F.col("DOLocationID").alias("do_zone"),
+        F.lit("yellow").alias("service"),
+        F.col("tpep_pickup_datetime").alias("pickup_ts"),
+        F.col("tpep_dropoff_datetime").alias("dropoff_ts"),
+        F.lit(None).cast("timestamp_ntz").alias("request_ts"),
+        F.col("PULocationID").alias("pu_zone"),
+        F.col("DOLocationID").alias("do_zone"),
         F.col("trip_distance").alias("miles"),
         (F.unix_timestamp("tpep_dropoff_datetime") - F.unix_timestamp("tpep_pickup_datetime")).alias("duration_s"),
-        F.col("fare_amount").alias("fare"), F.col("tip_amount").alias("tips"), F.col("tolls_amount").alias("tolls"),
-        F.col("total_amount").alias("total"), F.lit(None).cast("double").alias("driver_pay"),
-        F.lit(False).alias("shared"), F.col("_source_file"),
+        F.col("fare_amount").alias("fare"),
+        F.col("tip_amount").alias("tips"),
+        F.col("tolls_amount").alias("tolls"),
+        F.col("total_amount").alias("total"),
+        F.lit(None).cast("double").alias("driver_pay"),
+        F.lit(False).alias("shared"),
+        F.col("_source_file"),
     )
 
 
 def finish(df: DataFrame) -> DataFrame:
     key = F.concat_ws("|", "service", "pickup_ts", "dropoff_ts", "pu_zone", "do_zone", "miles", "fare")
-    return (df.withColumn("trip_id", F.sha2(key, 256).substr(1, 32))
-              .withColumn("pickup_date", F.to_date("pickup_ts"))
-              .withColumn("pickup_hour", F.hour("pickup_ts"))
-              .withColumn("file_month", _file_month(F.col("_source_file")))
-              .select(*SILVER_COLS))
+    return (
+        df.withColumn("trip_id", F.sha2(key, 256).substr(1, 32))
+        .withColumn("pickup_date", F.to_date("pickup_ts"))
+        .withColumn("pickup_hour", F.hour("pickup_ts"))
+        .withColumn("file_month", _file_month(F.col("_source_file")))
+        .select(*SILVER_COLS)
+    )
 
 
 def _ensure(spark, layer, name, df, cluster_by=None):
@@ -96,10 +148,17 @@ def make_batch_writer(source: str):
         if lo is not None:
             # Literal date bounds let Delta skip every file outside this batch's dates; without them
             # each MERGE scans the whole (growing) table.
-            cond = (f"t.pickup_date BETWEEN DATE'{lo}' AND DATE'{hi}' "
-                    "AND t.trip_id = s.trip_id AND t.pickup_date = s.pickup_date")
-            (config.delta_table(spark, "silver", "trips").alias("t")
-                .merge(passed.alias("s"), cond).whenNotMatchedInsertAll().execute())
+            cond = (
+                f"t.pickup_date BETWEEN DATE'{lo}' AND DATE'{hi}' "
+                "AND t.trip_id = s.trip_id AND t.pickup_date = s.pickup_date"
+            )
+            (
+                config.delta_table(spark, "silver", "trips")
+                .alias("t")
+                .merge(passed.alias("s"), cond)
+                .whenNotMatchedInsertAll()
+                .execute()
+            )
         q = quarantined.withColumn("_quarantined_at", F.current_timestamp())
         _ensure(spark, "quality", "trips_quarantine", q)
         if config.ON_DATABRICKS:
@@ -117,9 +176,12 @@ def make_batch_writer(source: str):
 def run(source: str, max_bytes: str = "3g"):
     spark = get_spark(f"silver-{source}")
     stream = config.read_stream(spark, "bronze", source, maxBytesPerTrigger=max_bytes)
-    q = (stream.writeStream.foreachBatch(make_batch_writer(source))
-         .option("checkpointLocation", f"{config.CHECKPOINTS}/silver_trips_{source}")
-         .trigger(availableNow=True).start())
+    q = (
+        stream.writeStream.foreachBatch(make_batch_writer(source))
+        .option("checkpointLocation", f"{config.CHECKPOINTS}/silver_trips_{source}")
+        .trigger(availableNow=True)
+        .start()
+    )
     q.awaitTermination()
 
 

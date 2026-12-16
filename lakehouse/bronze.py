@@ -8,7 +8,7 @@ file stream cannot read."""
 
 import os
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from pyspark.sql import functions as F
 
@@ -17,22 +17,53 @@ from .session import get_spark
 
 SCHEMAS = {
     "fhvhv": {
-        "hvfhs_license_num": "string", "dispatching_base_num": "string", "originating_base_num": "string",
-        "request_datetime": "timestamp_ntz", "on_scene_datetime": "timestamp_ntz",
-        "pickup_datetime": "timestamp_ntz", "dropoff_datetime": "timestamp_ntz",
-        "PULocationID": "int", "DOLocationID": "int", "trip_miles": "double", "trip_time": "long",
-        "base_passenger_fare": "double", "tolls": "double", "bcf": "double", "sales_tax": "double",
-        "congestion_surcharge": "double", "airport_fee": "double", "tips": "double", "driver_pay": "double",
-        "shared_request_flag": "string", "shared_match_flag": "string", "access_a_ride_flag": "string",
-        "wav_request_flag": "string", "wav_match_flag": "string", "cbd_congestion_fee": "double",
+        "hvfhs_license_num": "string",
+        "dispatching_base_num": "string",
+        "originating_base_num": "string",
+        "request_datetime": "timestamp_ntz",
+        "on_scene_datetime": "timestamp_ntz",
+        "pickup_datetime": "timestamp_ntz",
+        "dropoff_datetime": "timestamp_ntz",
+        "PULocationID": "int",
+        "DOLocationID": "int",
+        "trip_miles": "double",
+        "trip_time": "long",
+        "base_passenger_fare": "double",
+        "tolls": "double",
+        "bcf": "double",
+        "sales_tax": "double",
+        "congestion_surcharge": "double",
+        "airport_fee": "double",
+        "tips": "double",
+        "driver_pay": "double",
+        "shared_request_flag": "string",
+        "shared_match_flag": "string",
+        "access_a_ride_flag": "string",
+        "wav_request_flag": "string",
+        "wav_match_flag": "string",
+        "cbd_congestion_fee": "double",
     },
     "yellow": {
-        "VendorID": "int", "tpep_pickup_datetime": "timestamp_ntz", "tpep_dropoff_datetime": "timestamp_ntz",
-        "passenger_count": "double", "trip_distance": "double", "RatecodeID": "double",
-        "store_and_fwd_flag": "string", "PULocationID": "int", "DOLocationID": "int", "payment_type": "long",
-        "fare_amount": "double", "extra": "double", "mta_tax": "double", "tip_amount": "double",
-        "tolls_amount": "double", "improvement_surcharge": "double", "total_amount": "double",
-        "congestion_surcharge": "double", "Airport_fee": "double", "cbd_congestion_fee": "double",
+        "VendorID": "int",
+        "tpep_pickup_datetime": "timestamp_ntz",
+        "tpep_dropoff_datetime": "timestamp_ntz",
+        "passenger_count": "double",
+        "trip_distance": "double",
+        "RatecodeID": "double",
+        "store_and_fwd_flag": "string",
+        "PULocationID": "int",
+        "DOLocationID": "int",
+        "payment_type": "long",
+        "fare_amount": "double",
+        "extra": "double",
+        "mta_tax": "double",
+        "tip_amount": "double",
+        "tolls_amount": "double",
+        "improvement_surcharge": "double",
+        "total_amount": "double",
+        "congestion_surcharge": "double",
+        "Airport_fee": "double",
+        "cbd_congestion_fee": "double",
     },
 }
 LOG = ("bronze", "_file_log")
@@ -69,7 +100,8 @@ def ingest(source: str, limit: int | None = None) -> dict:
     done = _logged(spark)
     files = sorted(
         (os.path.join(folder, f), os.path.getsize(os.path.join(folder, f)))
-        for f in os.listdir(folder) if f.endswith(".parquet")
+        for f in os.listdir(folder)
+        if f.endswith(".parquet")
     )
     todo = [(p, s) for p, s in files if (p, s) not in done][:limit]
     target = config.table("bronze", source)
@@ -81,7 +113,7 @@ def ingest(source: str, limit: int | None = None) -> dict:
         # silver's MERGE on trip_id absorbs (at-least-once into bronze, exactly-once into silver).
         df.write.format("delta").mode("append").option("mergeSchema", "false").save(target)
         spark.createDataFrame(
-            [(path, size, rows, datetime.now(timezone.utc))], "path string, size long, rows long, at timestamp"
+            [(path, size, rows, datetime.now(UTC))], "path string, size long, rows long, at timestamp"
         ).write.format("delta").mode("append").save(config.table(*LOG))
         stats["files"] += 1
         stats["rows"] += rows
@@ -93,7 +125,8 @@ def ingest_databricks(source: str):
     """Databricks path: Auto Loader with schema rescue, trigger once per run."""
     spark = get_spark()
     schema = ", ".join(f"`{k}` {v}" for k, v in SCHEMAS[source].items())
-    (spark.readStream.format("cloudFiles")
+    (
+        spark.readStream.format("cloudFiles")
         .option("cloudFiles.format", "parquet")
         .option("cloudFiles.schemaEvolutionMode", "rescue")
         .schema(schema)
@@ -101,7 +134,10 @@ def ingest_databricks(source: str):
         .withColumn("_source_file", F.col("_metadata.file_path"))
         .withColumn("_ingested_at", F.current_timestamp())
         .writeStream.option("checkpointLocation", f"{config.CHECKPOINTS}/bronze_{source}")
-        .trigger(availableNow=True).toTable(config.table("bronze", source)).awaitTermination())
+        .trigger(availableNow=True)
+        .toTable(config.table("bronze", source))
+        .awaitTermination()
+    )
 
 
 if __name__ == "__main__":

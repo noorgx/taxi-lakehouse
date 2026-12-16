@@ -13,9 +13,15 @@ LANDING = spark.conf.get("landing")  # noqa: F821  (provided by the pipeline run
 
 def _autoloader(source):
     schema = ", ".join(f"`{k}` {v}" for k, v in SCHEMAS[source].items())
-    return (spark.readStream.format("cloudFiles").option("cloudFiles.format", "parquet")  # noqa: F821
-            .option("cloudFiles.schemaEvolutionMode", "rescue").schema(schema).load(f"{LANDING}/{source}")
-            .withColumn("_source_file", F.col("_metadata.file_path")).withColumn("_ingested_at", F.current_timestamp()))
+    return (
+        spark.readStream.format("cloudFiles")
+        .option("cloudFiles.format", "parquet")
+        .option("cloudFiles.schemaEvolutionMode", "rescue")
+        .schema(schema)
+        .load(f"{LANDING}/{source}")
+        .withColumn("_source_file", F.col("_metadata.file_path"))
+        .withColumn("_ingested_at", F.current_timestamp())
+    )
 
 
 @dlt.table(name="bronze_fhvhv", comment="Raw high-volume for-hire trips, one row per file row")
@@ -43,6 +49,9 @@ def trips():
 
 @dlt.table(name="zone_hour_demand", comment="Gold: trips and revenue per zone, hour, service")
 def zone_hour_demand():
-    return (dlt.read("trips").groupBy("pickup_date", "pickup_hour", "pu_zone", "service")
-            .agg(F.count(F.lit(1)).alias("trips"), F.round(F.sum("total"), 2).alias("revenue"))
-            .join(zones(spark).withColumnRenamed("zone", "pu_zone"), "pu_zone", "left"))  # noqa: F821
+    return (
+        dlt.read("trips")
+        .groupBy("pickup_date", "pickup_hour", "pu_zone", "service")
+        .agg(F.count(F.lit(1)).alias("trips"), F.round(F.sum("total"), 2).alias("revenue"))
+        .join(zones(spark).withColumnRenamed("zone", "pu_zone"), "pu_zone", "left")
+    )
