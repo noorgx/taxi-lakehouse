@@ -1,0 +1,73 @@
+# Databricks Asset Bundle: the same lakehouse package as a scheduled job and a Lakeflow pipeline.
+# databricks bundle validate -t dev ; databricks bundle deploy -t prod
+bundle:
+  name: taxi-lakehouse
+
+variables:
+  catalog: { default: taxi }
+  landing_volume: { default: /Volumes/taxi/landing/tlc }
+  alerts_email: { default: data-alerts@example.com }
+
+include: []
+
+resources:
+  pipelines:
+    trips_declarative:
+      name: taxi-trips-${bundle.target}
+      catalog: ${var.catalog}
+      schema: silver
+      serverless: true
+      continuous: false
+      channel: CURRENT
+      libraries:
+        - file: { path: ./pipelines/declarative.py }
+      configuration:
+        landing: ${var.landing_volume}
+
+  jobs:
+    lakehouse_daily:
+      name: taxi-lakehouse-daily-${bundle.target}
+      schedule: { quartz_cron_expression: "0 30 6 * * ?", timezone_id: America/New_York }
+      email_notifications: { on_failure: ["${var.alerts_email}"] }
+      environments:
+        - environment_key: default
+          spec: { client: "3", dependencies: ["lightgbm==4.7.0", "mlflow==3.18.1"] }
+      tasks:
+        - task_key: bronze_fhvhv
+          environment_key: default
+          spark_python_task: { python_file: ./lakehouse/bronze.py, parameters: ["fhvhv"] }
+        - task_key: bronze_yellow
+          environment_key: default
+          spark_python_task: { python_file: ./lakehouse/bronze.py, parameters: ["yellow"] }
+        - task_key: silver
+          depends_on: [{ task_key: bronze_fhvhv }, { task_key: bronze_yellow }]
+          environment_key: default
+          spark_python_task: { python_file: ./lakehouse/silver.py }
+        - task_key: gold
+          depends_on: [{ task_key: silver }]
+          environment_key: default
+          spark_python_task: { python_file: ./lakehouse/gold.py }
+        - task_key: forecast
+          depends_on: [{ task_key: gold }]
+          environment_key: default
+          spark_python_task: { python_file: ./ml/forecast.py }
+
+    live_stream:
+      name: taxi-live-stream-${bundle.target}
+      continuous: { pause_status: UNPAUSED }
+      tasks:
+        - task_key: stream
+          environment_key: default
+          spark_python_task: { python_file: ./lakehouse/stream.py, parameters: ["0"] }
+      environments:
+        - environment_key: default
+          spec: { client: "3" }
+
+targets:
+  dev:
+    mode: development
+    default: true
+  prod:
+    mode: production
+    variables:
+      catalog: taxi

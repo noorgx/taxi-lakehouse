@@ -1,0 +1,40 @@
+name: ci
+on:
+  push: { branches: [main] }
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  pipeline-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Spark image (PySpark 4.3, Delta 4.5)
+        run: mkdir -p docker/vendor && docker build -f docker/spark.Dockerfile -t taxi-lakehouse-spark .
+      - name: Lint
+        run: docker run --rm -v "$PWD:/app" -w /app taxi-lakehouse-spark sh -c "pip install -q ruff==0.14.9 && ruff check lakehouse ml tests pipelines dashboard"
+      - name: Bronze, silver, gold, expectations on synthetic TLC files
+        run: docker run --rm -v "$PWD:/app" -w /app taxi-lakehouse-spark sh -c "pip install -q pytest==9.0.2 && pytest -q tests"
+
+  terraform:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: deploy/terraform } }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: hashicorp/setup-terraform@v3
+      - run: terraform fmt -check -recursive && terraform init -backend=false && terraform validate
+
+  bundle:
+    # Needs DATABRICKS_HOST and a service principal (OAuth M2M) as repository secrets.
+    if: ${{ vars.DATABRICKS_HOST != '' }}
+    runs-on: ubuntu-latest
+    env:
+      DATABRICKS_HOST: ${{ vars.DATABRICKS_HOST }}
+      DATABRICKS_CLIENT_ID: ${{ secrets.DATABRICKS_CLIENT_ID }}
+      DATABRICKS_CLIENT_SECRET: ${{ secrets.DATABRICKS_CLIENT_SECRET }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: databricks/setup-cli@main
+      - run: databricks bundle validate -t dev
+      - if: github.ref == 'refs/heads/main'
+        run: databricks bundle deploy -t prod
