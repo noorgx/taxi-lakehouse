@@ -1,0 +1,40 @@
+name: taxi-lakehouse
+
+x-spark: &spark
+  image: taxi-lakehouse-spark
+  build: { context: ., dockerfile: docker/spark.Dockerfile }
+  working_dir: /app
+  volumes: [./lakehouse:/app/lakehouse:ro, ./ml:/app/ml:ro, ./tests:/app/tests:ro, ./data:/data]
+  environment:
+    LANDING: /data/landing
+    LAKE: /data/lake
+    KAFKA_BOOTSTRAP: redpanda:9092
+    MLFLOW_TRACKING_URI: http://mlflow:5000
+    SPARK_DRIVER_MEMORY: ${SPARK_DRIVER_MEMORY:-14g}
+  mem_limit: 18g
+
+services:
+  redpanda:
+    image: redpandadata/redpanda:v25.2.10
+    command: ["redpanda", "start", "--mode", "dev-container", "--smp", "2", "--kafka-addr", "PLAINTEXT://0.0.0.0:9092",
+              "--advertise-kafka-addr", "PLAINTEXT://redpanda:9092"]
+    healthcheck: { test: ["CMD", "rpk", "cluster", "health", "--exit-when-healthy"], interval: 3s, retries: 30 }
+
+  mlflow:
+    image: taxi-lakehouse-spark
+    command: ["mlflow", "server", "--host", "0.0.0.0", "--port", "5000", "--backend-store-uri", "sqlite:////data/mlflow/mlflow.db",
+              "--artifacts-destination", "/data/mlflow/artifacts", "--allowed-hosts", "*"]
+    volumes: [./data:/data]
+    ports: ["127.0.0.1:5050:5000"]
+
+  # One-off jobs: docker compose run --rm job python -m lakehouse.bronze
+  job:
+    <<: *spark
+    profiles: [jobs]
+    depends_on: { redpanda: { condition: service_healthy } }
+
+  producer:
+    <<: *spark
+    profiles: [jobs]
+    command: ["python", "-m", "lakehouse.producer", "60", "120"]
+    depends_on: { redpanda: { condition: service_healthy } }

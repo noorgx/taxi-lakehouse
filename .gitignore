@@ -1,0 +1,8 @@
+data/
+docker/vendor/
+__pycache__/
+*.pyc
+deploy/terraform/.terraform/
+*.tfstate*
+.databricks/
+mlruns/
