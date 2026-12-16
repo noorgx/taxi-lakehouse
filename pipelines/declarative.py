@@ -2,13 +2,16 @@
 Uses the same expectation rules as the local pipeline (lakehouse.silver.RULES)."""
 
 import dlt
+from pyspark.sql import SparkSession
 from pyspark.sql import functions as F
 
 from lakehouse.bronze import SCHEMAS
 from lakehouse.gold import zones
 from lakehouse.silver import RULES, finish, from_fhvhv, from_yellow
 
-LANDING = spark.conf.get("landing")  # noqa: F821  (provided by the pipeline runtime)
+spark = SparkSession.getActiveSession()  # the pipeline runtime starts the session
+
+LANDING = spark.conf.get("landing")
 
 
 def _autoloader(source):
