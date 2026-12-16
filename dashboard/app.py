@@ -173,8 +173,14 @@ with quality:
         c[0].metric("Rows checked (bronze)", f"{bronze_rows / 1e6:,.1f} M")
         c[1].metric("Quarantined", f"{rows('quality/trips_quarantine') / 1e6:,.2f} M")
         c[2].metric("In silver", f"{rows('silver/trips') / 1e6:,.1f} M")
-        fig = px.bar(agg, x="failed", y="rule", orientation="h", title="Quarantined rows by failed rule (a row can fail several)",
-                     color_discrete_sequence=["#D55E00"])
+        fig = px.bar(
+            agg,
+            x="failed",
+            y="rule",
+            orientation="h",
+            title="Quarantined rows by failed rule (a row can fail several)",
+            color_discrete_sequence=["#D55E00"],
+        )
         st.plotly_chart(style(fig, ""), width="stretch")
         st.dataframe(agg.assign(failed_rate=agg.failed_rate.map("{:.3%}".format)), hide_index=True, width="stretch")
         st.caption("Warn-only rules (speed over 90 mph) keep the row; their counts are in quality.expectation_metrics.")

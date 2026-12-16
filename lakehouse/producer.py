@@ -22,8 +22,14 @@ def load_day(path: str, day: str):
     start = datetime.fromisoformat(day)
     t = pq.read_table(
         path,
-        columns=["hvfhs_license_num", "pickup_datetime", "PULocationID", "DOLocationID", "trip_miles",
-                 "base_passenger_fare"],
+        columns=[
+            "hvfhs_license_num",
+            "pickup_datetime",
+            "PULocationID",
+            "DOLocationID",
+            "trip_miles",
+            "base_passenger_fare",
+        ],
         filters=[("pickup_datetime", ">=", start), ("pickup_datetime", "<", start + timedelta(days=1))],
     )
     return t.sort_by("pickup_datetime").to_pylist()

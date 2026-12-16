@@ -1,7 +1,6 @@
 import time
 
 import lightgbm as lgb
-import numpy as np
 import pandas as pd
 
 from lakehouse.session import get_spark
@@ -18,8 +17,14 @@ print(data.groupby(data.ts.dt.to_period("M"))["trips"].sum().to_string(), flush=
 cutoff = data["ts"].max().normalize() - pd.Timedelta(days=f.TEST_DAYS - 1)
 train, test = data[data.ts < cutoff], data[data.ts >= cutoff]
 t = time.time()
-params = {"objective": "tweedie", "tweedie_variance_power": 1.2, "learning_rate": 0.05, "num_leaves": 127,
-          "min_data_in_leaf": 50, "verbose": -1}
+params = {
+    "objective": "tweedie",
+    "tweedie_variance_power": 1.2,
+    "learning_rate": 0.05,
+    "num_leaves": 127,
+    "min_data_in_leaf": 50,
+    "verbose": -1,
+}
 m = lgb.train(params, lgb.Dataset(train[f.FEATURES], train["trips"]), num_boost_round=200)
 print("train", round(time.time() - t), "s", flush=True)
 p = m.predict(test[f.FEATURES])

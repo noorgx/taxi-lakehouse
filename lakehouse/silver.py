@@ -166,7 +166,8 @@ def make_batch_writer(source: str):
         app_id = f"silver_trips_{source}"
         w = q.write.format("delta").mode("append").option("txnAppId", app_id).option("txnVersion", batch_id)
         w.saveAsTable(config.table("quality", "trips_quarantine")) if config.ON_DATABRICKS else w.save(
-            config.table("quality", "trips_quarantine"))
+            config.table("quality", "trips_quarantine")
+        )
         expectations.write_metrics(spark, metrics, app_id)
         checked.unpersist()
         failed = {m[2]: m[5] for m in metrics}
