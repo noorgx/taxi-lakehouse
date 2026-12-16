@@ -10,9 +10,8 @@ import random
 import sys
 import time
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
-import pyarrow.compute as pc
 import pyarrow.parquet as pq
 from confluent_kafka import Producer
 
@@ -20,23 +19,12 @@ from . import config
 
 
 def load_day(path: str, day: str):
+    start = datetime.fromisoformat(day)
     t = pq.read_table(
         path,
-        columns=[
-            "hvfhs_license_num",
-            "pickup_datetime",
-            "PULocationID",
-            "DOLocationID",
-            "trip_miles",
-            "base_passenger_fare",
-        ],
-    )
-    start = pc.strptime(pc.scalar(day), format="%Y-%m-%d", unit="us")
-    t = t.filter(
-        pc.and_(
-            pc.greater_equal(t["pickup_datetime"], start),
-            pc.less(t["pickup_datetime"], pc.add(start, pc.scalar(86_400_000_000).cast("duration[us]"))),
-        )
+        columns=["hvfhs_license_num", "pickup_datetime", "PULocationID", "DOLocationID", "trip_miles",
+                 "base_passenger_fare"],
+        filters=[("pickup_datetime", ">=", start), ("pickup_datetime", "<", start + timedelta(days=1))],
     )
     return t.sort_by("pickup_datetime").to_pylist()
 

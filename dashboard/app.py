@@ -55,13 +55,18 @@ with overview:
         st.info("Run the pipeline first.")
     else:
         kpis["pickup_date"] = pd.to_datetime(kpis["pickup_date"])
+        daily = kpis.groupby("pickup_date")["trips"].sum()
+        full = daily[daily >= 0.5 * daily.median()].index  # drop edge days holding a few stray trips
+        kpis = kpis[kpis.pickup_date.between(full.min(), full.max())]
         c = st.columns(4)
         c[0].metric("Trips in silver", f"{kpis['trips'].sum() / 1e6:,.1f} M")
         c[1].metric("Days", f"{kpis['pickup_date'].nunique():,}")
         c[2].metric("Revenue", f"USD {kpis['revenue'].sum() / 1e9:,.2f} B")
         apps = kpis[kpis.service.isin(["uber", "lyft"])]
         c[3].metric("Median app wait", f"{apps['median_wait_s'].median() / 60:.1f} min")
-        weekly = kpis.set_index("pickup_date").groupby("service")["trips"].resample("W").sum().reset_index()
+        weeks = kpis.set_index("pickup_date").groupby("service")["trips"].resample("W")
+        weekly = weeks.sum().reset_index().merge(weeks.count().rename("days").reset_index())
+        weekly = weekly[weekly.days == 7]  # full weeks only: partial weeks at the edges read as drops
         st.plotly_chart(
             style(
                 px.line(
@@ -148,21 +153,28 @@ with live:
             c[2].metric("End-to-end lag p95", f"{lag.p95.quantile(0.95) / 1000:.1f} s")
 
 with quality:
-    m = load("quality/expectation_metrics")
-    if m.empty:
-        st.info("No metrics yet.")
+    qpath = f"{LAKE}/quality/trips_quarantine"
+    if not os.path.exists(qpath):
+        st.info("No quarantine yet.")
     else:
-        agg = m.groupby(["rule", "action"]).agg(rows=("rows", "sum"), failed=("failed", "sum")).reset_index()
-        agg["failed_rate"] = agg.failed / agg.rows.groupby(agg.rule).transform("max")
-        agg = agg.sort_values("failed", ascending=False)
-        fig = px.bar(
-            agg,
-            x="failed",
-            y="rule",
-            orientation="h",
-            title="Rows failing each expectation (all batches)",
-            color="action",
-            color_discrete_map={"drop": "#D55E00", "warn": "#E69F00"},
-        )
+        import pyarrow as pa
+        from deltalake import QueryBuilder
+
+        def rows(path):
+            adds = DeltaTable(f"{LAKE}/{path}").get_add_actions(flatten=True)
+            return int(pa.record_batch(adds).column("num_records").to_numpy().sum())
+
+        qb = QueryBuilder().register("q", DeltaTable(qpath))
+        sql = "SELECT rule, count(*) AS failed FROM (SELECT unnest(_failed_rules) AS rule FROM q) GROUP BY rule"
+        agg = pa.table(qb.execute(sql).read_all()).to_pandas().sort_values("failed", ascending=False)
+        bronze_rows = rows("bronze/fhvhv") + rows("bronze/yellow")
+        agg["failed_rate"] = agg.failed / bronze_rows
+        c = st.columns(3)
+        c[0].metric("Rows checked (bronze)", f"{bronze_rows / 1e6:,.1f} M")
+        c[1].metric("Quarantined", f"{rows('quality/trips_quarantine') / 1e6:,.2f} M")
+        c[2].metric("In silver", f"{rows('silver/trips') / 1e6:,.1f} M")
+        fig = px.bar(agg, x="failed", y="rule", orientation="h", title="Quarantined rows by failed rule (a row can fail several)",
+                     color_discrete_sequence=["#D55E00"])
         st.plotly_chart(style(fig, ""), width="stretch")
         st.dataframe(agg.assign(failed_rate=agg.failed_rate.map("{:.3%}".format)), hide_index=True, width="stretch")
+        st.caption("Warn-only rules (speed over 90 mph) keep the row; their counts are in quality.expectation_metrics.")

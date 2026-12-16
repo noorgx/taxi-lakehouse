@@ -71,6 +71,11 @@ def load_series(spark) -> pd.DataFrame:
         r.pu_zone
         for r in d.groupBy("pu_zone").agg(F.sum("trips").alias("t")).orderBy(F.desc("t")).limit(TOP_ZONES).collect()
     ]
+    # Window edges hold a few stray trips (a pickup just past midnight of the next month); zero-filling
+    # those days would create fake "no demand" days. Keep only days with at least half the median volume.
+    daily = d.groupBy("pickup_date").agg(F.sum("trips").alias("t")).toPandas()
+    full_days = daily[daily.t >= 0.5 * daily.t.median()].pickup_date
+    d = d.where(F.col("pickup_date").between(full_days.min(), full_days.max()))
     pdf = d.where(F.col("pu_zone").isin(top)).toPandas()
     pdf["ts"] = pd.to_datetime(pdf["pickup_date"]) + pd.to_timedelta(pdf["pickup_hour"], unit="h")
     full = pd.MultiIndex.from_product(

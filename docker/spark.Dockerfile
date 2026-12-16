@@ -11,3 +11,5 @@ RUN pip install --no-cache-dir --retries 10 --timeout 120 -r /tmp/requirements.t
 COPY lakehouse/session.py /tmp/lakehouse/session.py
 RUN cd /tmp && python -c "from lakehouse.session import spark; s = spark('warmup'); print(s.version); s.stop()"
 WORKDIR /app
+# LightGBM needs the OpenMP runtime.
+RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 && rm -rf /var/lib/apt/lists/*
