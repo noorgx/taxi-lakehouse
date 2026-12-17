@@ -1,14 +1,14 @@
-# NYC trips lakehouse: batch and streaming on Delta Lake
+# Taxi Lakehouse: NYC trips, batch and streaming on Delta Lake
 
 Showcase project on public NYC TLC trip records. Runs locally (Spark 4.3 + Delta Lake 4.5 in Docker); deploys to Azure Databricks with an Asset Bundle and Terraform.
 
-![Overview](docs/screenshots/01-overview.png)
+- **Scale:** 313 million trip rows: 13 months (Oct 2024 to Oct 2025) of app rides (Uber, Lyft) and yellow cabs
+- **Batch:** bronze, silver, gold on Delta. Exactly once per file, schema drift rescued, MERGE on a stable trip id, 8 quality rules with quarantine.
+- **Live:** Kafka events into bronze and a 5-minute zone demand table, with dedupe in a watermark and lag measured per batch
+- **Forecast:** next-week hourly demand for the 50 busiest zones; LightGBM in MLflow, promoted only if it beats last week's numbers
+- **Governance:** Unity Catalog catalog, schemas, grants, a column mask on driver pay and a row filter by borough (Terraform + SQL)
 
-- **Scale**: 313 million trip rows: 13 months (Oct 2024 to Oct 2025) of app rides (Uber, Lyft) and yellow cabs
-- **Batch**: bronze, silver, gold on Delta. Exactly once per file, schema drift rescued, MERGE on a stable trip id, 8 quality rules with quarantine.
-- **Live**: Kafka events into bronze and a 5-minute zone demand table, with dedupe in a watermark and lag measured per batch
-- **Forecast**: next-week hourly demand for the 50 busiest zones; LightGBM in MLflow, promoted only if it beats last week's numbers
-- **Governance**: Unity Catalog catalog, schemas, grants, a column mask on driver pay and a row filter by borough (Terraform + SQL)
+![Overview](docs/screenshots/01-overview.png)
 
 ## Results
 
@@ -26,37 +26,19 @@ Showcase project on public NYC TLC trip records. Runs locally (Spark 4.3 + Delta
 
 Facts the data shows: median app wait 4.0 minutes from request to pickup; drivers receive 77% (Uber) and 79% (Lyft) of the base fare; LaGuardia and JFK lead pickups.
 
-## Architecture
+## What testing found
 
-![Containers](docs/diagrams/2-containers.png)
+What the real data broke:
 
-| | |
-|---|---|
-| ![Context](docs/diagrams/1-context.png) | ![Deployment](docs/diagrams/3-deployment.png) |
-| ![Data flow](docs/diagrams/4-data-flow.png) | ![Sequence](docs/diagrams/5-sequence.png) |
-| ![Use cases](docs/diagrams/6-use-cases.png) | ![Modules](docs/diagrams/7-modules.png) |
-| ![Data model](docs/diagrams/8-data-model.png) | ![State machines](docs/diagrams/9-state-machines.png) |
+1. **ANSI mode (Spark 4 default).** The speed rule divided by zero on real trips with `trip_time = 0`. Fixed with `try_divide`, test added.
+2. **Zone rule was wrong.** Rejecting zones 264/265 dropped 1.75M valid trips (265 is "Outside of NYC"). Valid range is 1 to 265.
+3. **Driver ran out of heap** Building an in-memory cache of 40M-row batches; disk-only cache, short file names, smaller batches.
+4. **Replayed micro-batches** After a crash would have duplicated quarantine rows; appends now use Delta's idempotent writes (`txnAppId`, `txnVersion`), test added.
+5. **An out-of-window month** (Sep 2026) landed early and reached silver; removing it showed early batches kept full paths and later ones file names, so the delete matches both.
+6. **Forecast first lost to the baseline** (66% WAPE): the series had a 10-month zero gap from that stray month, and later one zero-filled edge day. With a clean window the model wins.
+7. **Docker Desktop crashed 4 times.** Heavy file IO filled the WSL VM until the host ran out of memory. Spark now uses a 5 GB driver and puts its scratch space on the data volume.
 
-Decisions in `docs/adr/`: medallion on Delta with one code base, exactly once per file, expectations with quarantine, date-pruned MERGE, stream and forecast design.
-
-## Screens
-
-| | |
-|---|---|
-| ![Overview](docs/screenshots/01-overview.png) | ![Forecast](docs/screenshots/02-forecast.png) |
-| ![Live](docs/screenshots/03-live-stream.png) | ![Quality](docs/screenshots/04-data-quality.png) |
-
-## What the real data broke
-
-- **ANSI mode (Spark 4 default)**: the speed rule divided by zero on real trips with `trip_time = 0`. Fixed with `try_divide`, test added.
-- **Zone rule was wrong**: rejecting zones 264/265 dropped 1.75M valid trips (265 is "Outside of NYC"). Valid range is 1 to 265.
-- **Driver ran out of heap** building an in-memory cache of 40M-row batches; disk-only cache, short file names, smaller batches.
-- **Replayed micro-batches** after a crash would have duplicated quarantine rows; appends now use Delta's idempotent writes (`txnAppId`, `txnVersion`), test added.
-- **An out-of-window month** (Sep 2026) landed early and reached silver; removing it showed early batches kept full paths and later ones file names, so the delete matches both.
-- **Forecast first lost to the baseline** (66% WAPE): the series had a 10-month zero gap from that stray month, and later one zero-filled edge day. With a clean window the model wins.
-- **Docker Desktop crashed 4 times**: heavy file IO filled the WSL VM until the host ran out of memory. Spark now uses a 5 GB driver and puts its scratch space on the data volume.
-
-## Layers
+## How it works
 
 | Layer | Tables | How |
 |---|---|---|
@@ -64,6 +46,31 @@ Decisions in `docs/adr/`: medallion on Delta with one code base, exactly once pe
 | silver | `trips` | one schema for cabs and app rides, `trip_id` hash, MERGE (date-pruned), clustered by date and zone |
 | quality | `trips_quarantine`, `expectation_metrics`, `stream_lag` | failed rows with rule names, counts per rule and batch, live lag |
 | gold | `zone_hour_demand`, `daily_service_kpis`, `borough_flows`, `live_zone_demand`, `demand_forecast` | rebuilt per month (replaceWhere); live table MERGEd per micro-batch |
+
+Decisions in `docs/adr/`: medallion on Delta with one code base, exactly once per file, expectations with quarantine, date-pruned MERGE, stream and forecast design.
+
+## Screenshots
+
+<!-- gallery:screenshots:start -->
+4 screenshots from local runs (showcase, not client data).
+
+<table>
+<tr><td width="50%" valign="top"><a href="docs/screenshots/01-overview.png"><img src="docs/screenshots/01-overview.png" alt="Overview"></a><br><sub>Overview</sub></td><td width="50%" valign="top"><a href="docs/screenshots/02-forecast.png"><img src="docs/screenshots/02-forecast.png" alt="Forecast"></a><br><sub>Forecast</sub></td></tr>
+<tr><td width="50%" valign="top"><a href="docs/screenshots/03-live-stream.png"><img src="docs/screenshots/03-live-stream.png" alt="Live stream"></a><br><sub>Live stream</sub></td><td width="50%" valign="top"><a href="docs/screenshots/04-data-quality.png"><img src="docs/screenshots/04-data-quality.png" alt="Data quality"></a><br><sub>Data quality</sub></td></tr>
+</table>
+<!-- gallery:screenshots:end -->
+
+## Architecture
+
+<!-- gallery:architecture:start -->
+Nine draw.io diagrams; source in `docs/diagrams/architecture.drawio`. Click for full size.
+
+<table>
+<tr><td width="33%" valign="top"><a href="docs/diagrams/1-context.png"><img src="docs/diagrams/1-context.png" alt="1. System context"></a><br><sub>1. System context</sub></td><td width="33%" valign="top"><a href="docs/diagrams/2-containers.png"><img src="docs/diagrams/2-containers.png" alt="2. Containers"></a><br><sub>2. Containers</sub></td><td width="33%" valign="top"><a href="docs/diagrams/3-deployment.png"><img src="docs/diagrams/3-deployment.png" alt="3. Deployment"></a><br><sub>3. Deployment</sub></td></tr>
+<tr><td width="33%" valign="top"><a href="docs/diagrams/4-data-flow.png"><img src="docs/diagrams/4-data-flow.png" alt="4. Data flow"></a><br><sub>4. Data flow</sub></td><td width="33%" valign="top"><a href="docs/diagrams/5-sequence.png"><img src="docs/diagrams/5-sequence.png" alt="5. Sequence"></a><br><sub>5. Sequence</sub></td><td width="33%" valign="top"><a href="docs/diagrams/6-use-cases.png"><img src="docs/diagrams/6-use-cases.png" alt="6. Use cases"></a><br><sub>6. Use cases</sub></td></tr>
+<tr><td width="33%" valign="top"><a href="docs/diagrams/7-modules.png"><img src="docs/diagrams/7-modules.png" alt="7. Modules"></a><br><sub>7. Modules</sub></td><td width="33%" valign="top"><a href="docs/diagrams/8-data-model.png"><img src="docs/diagrams/8-data-model.png" alt="8. Data model"></a><br><sub>8. Data model</sub></td><td width="33%" valign="top"><a href="docs/diagrams/9-state-machines.png"><img src="docs/diagrams/9-state-machines.png" alt="9. State machines"></a><br><sub>9. State machines</sub></td></tr>
+</table>
+<!-- gallery:architecture:end -->
 
 ## Run it
 
@@ -84,7 +91,7 @@ docker build -t taxi-dashboard dashboard && docker run --rm -p 8501:8501 -v "$PW
 
 Tests: `docker run --rm -v "$PWD:/app" -w /app taxi-lakehouse-spark sh -c "pip install pytest && pytest tests"`.
 
-## Databricks
+## Cloud version
 
 - `databricks.yml`: Lakeflow pipeline (`pipelines/declarative.py`, same rules through `@dlt.expect_all_or_drop`), a daily job (bronze, silver, gold, forecast on serverless), a continuous stream job.
 - `deploy/terraform`: workspace (Premium, VNet-injected, no public IPs), ADLS Gen2 with an access connector as the Unity Catalog storage credential, external locations, catalog `taxi` with 6 schemas, least-privilege grants per Entra group, a cluster policy, Event Hubs with the Kafka endpoint.
@@ -98,6 +105,16 @@ Tests: `docker run --rm -v "$PWD:/app" -w /app taxi-lakehouse-spark sh -c "pip i
 | SQL warehouse 2X-Small for dashboards, 3 h/day | about USD 200 |
 | Event Hubs Standard 2 TU, ADLS Gen2 ZRS 100 GB, Log Analytics | about USD 110 |
 | **Total** | **about USD 970** |
+
+## Decisions
+
+<!-- gallery:decisions:start -->
+- [0001. Medallion layers on Delta Lake, one code base for local and Databricks](docs/adr/0001-medallion-on-delta.md)
+- [0002. Bronze: exactly once per file, schema drift rescued](docs/adr/0002-bronze-exactly-once-per-file.md)
+- [0003. Expectations with quarantine and metrics, not silent filters](docs/adr/0003-expectations-and-quarantine.md)
+- [0004. Silver MERGE on trip_id, pruned by the batch's dates](docs/adr/0004-silver-merge-with-date-pruning.md)
+- [0005. Live stream on Kafka; forecast with lags of a week or more](docs/adr/0005-live-stream-and-forecast.md)
+<!-- gallery:decisions:end -->
 
 ## Limits
 
